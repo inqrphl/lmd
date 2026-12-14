@@ -2879,6 +2879,11 @@ func (p *Peer) logHTTPRequest(query *Request, req *http.Request) {
 		if err != nil {
 			logWith(p, query).Debugf("failed to dump http request: %s", fmtHTTPerr(req, err))
 		}
+		// never persist the thruk credential in trace logs
+		if p.config.Auth != "" {
+			requestBytes = bytes.ReplaceAll(requestBytes, []byte(url.QueryEscape(p.config.Auth)), []byte("<redacted>"))
+			requestBytes = bytes.ReplaceAll(requestBytes, []byte(p.config.Auth), []byte("<redacted>"))
+		}
 		logWith(p, query).Tracef("***************** HTTP Request *****************")
 		logWith(p, query).Tracef("%s", string(requestBytes))
 	}

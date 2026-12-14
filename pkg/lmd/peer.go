@@ -2237,6 +2237,19 @@ func (p *Peer) passThroughQuery(ctx context.Context, res *Response, passthroughR
 
 		return
 	}
+	// Reject malformed rows before inserting virtual columns.
+	expectedColumns := len(passthroughRequest.Columns) + len(passthroughRequest.Stats)
+	validRows := result[:0]
+	for rowNum, row := range result {
+		if len(row) != expectedColumns {
+			logWith(p, req).Errorf("invalid result row %d, expected %d columns and got %d", rowNum, expectedColumns, len(row))
+
+			continue
+		}
+		validRows = append(validRows, row)
+	}
+	result = validRows
+
 	// insert virtual values, like peer_addr or name
 	if len(virtualColumns) > 0 {
 		table := Objects.Tables[res.request.Table]

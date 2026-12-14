@@ -733,6 +733,62 @@ func TestRequestPassthroughStats(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestPassThroughSkipsShortRows(t *testing.T) {
+	lmd := createTestLMDInstance()
+	sock := t.TempDir() + "/mock.sock"
+	listener, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				reader := bufio.NewReader(conn)
+				for {
+					line, err := reader.ReadString('\n')
+					if err != nil || strings.TrimSpace(line) == "" {
+						break
+					}
+				}
+				body := []byte(`[["a","b","c"],["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p"]]`)
+				fmt.Fprintf(conn, "200 %11d\n", len(body))
+				_, _ = conn.Write(body)
+			}(conn)
+		}
+	}()
+
+	peer := NewPeer(lmd, &Connection{Source: []string{sock}, Name: "TestPeer", ID: "testid"})
+	req := &Request{lmd: lmd, Table: TableLog}
+	req.SetRequestColumns()
+	backendColumns := []string{}
+	virtualColumns := []*Column{}
+	columnsIndex := make(map[*Column]int)
+	for colNum := range req.RequestColumns {
+		col := req.RequestColumns[colNum]
+		if col.StorageType == VirtualStore {
+			virtualColumns = append(virtualColumns, col)
+		} else {
+			backendColumns = append(backendColumns, col.Name)
+		}
+		columnsIndex[col] = colNum
+	}
+	passthroughRequest := &Request{
+		Table:           req.Table,
+		Columns:         backendColumns,
+		OutputFormat:    OutputFormatJSON,
+		ResponseFixed16: true,
+	}
+	res := &Response{request: req, lock: NewRWMutex("test"), failed: map[string]error{}}
+	peer.passThroughQuery(t.Context(), res, passthroughRequest, virtualColumns, columnsIndex)
+
+	require.Len(t, res.result, 1)
+	assert.Len(t, res.result[0], len(req.RequestColumns))
+}
+
 func TestRequestSites(t *testing.T) {
 	extraConfig := `
     Listen = ["test.sock"]
